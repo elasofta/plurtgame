@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Plurtsis">
+<meta name="theme-color" content="#000">
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<title>Plurtsis</title>
+<style>
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html, body { margin: 0; height: 100%; background: #0b0603; color: #f0d8a8; font: 16px/1.4 "Trebuchet MS", Verdana, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
+  form { width: min(360px, 90vw); text-align: center; }
+  h1 { font-family: Impact, "Arial Black", sans-serif; font-weight: normal; letter-spacing: 4px; font-size: 40px; margin: 0 0 14px; color: #f6e7c8; text-shadow: 0 0 6px #5cf, 3px 3px 0 #6a3200; }
+  input[type=password] { width: 100%; box-sizing: border-box; font-size: 18px; padding: 12px; border-radius: 10px; border: 2px solid #6a4a2a; background: #160b04; color: #fff1d0; text-align: center; letter-spacing: 1px; }
+  button { margin-top: 12px; width: 100%; font: 20px Impact, "Arial Black", sans-serif; letter-spacing: 1px; padding: 12px; border-radius: 10px; border: 2px solid #3b1b00; background: linear-gradient(#e2a25a, #a85d1c); color: #2a0e00; }
+  label { display: block; margin-top: 10px; font-size: 14px; color: #c9a878; }
+  #st { min-height: 22px; margin-top: 12px; font-size: 14px; color: #ffb48a; }
+  #bar { height: 6px; background: #2a1608; border-radius: 3px; overflow: hidden; margin-top: 8px; display: none; }
+  #bar i { display: block; height: 100%; width: 0; background: #e0a84a; }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="on">
+  <h1>PLURTSIS</h1>
+  <input type="text" name="username" value="plurtsis" autocomplete="username" hidden>
+  <input type="password" id="pw" name="password" placeholder="Salasana" autocomplete="current-password" autocapitalize="off" spellcheck="false">
+  <button type="submit" id="go">AVAA</button>
+  <label><input type="checkbox" id="rem" checked> Muista tällä laitteella</label>
+  <div id="bar"><i></i></div>
+  <div id="st"></div>
+</form>
+<script>
+{
+  const st = document.getElementById('st'), bar = document.getElementById('bar'), barI = bar.querySelector('i');
+  const ITER = 300000;
+  let dataPromise = null;
+  function loadData() {
+    if (dataPromise) return dataPromise;
+    dataPromise = (async () => {
+      const r = await fetch('data.bin', { cache: 'no-cache' });
+      if (!r.ok) throw new Error('Pelitiedostoa ei löytynyt (' + r.status + ')');
+      const total = +r.headers.get('Content-Length') || 0;
+      if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
+      const rd = r.body.getReader(); const parts = []; let got = 0;
+      bar.style.display = 'block';
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; barI.style.width = Math.round(got / total * 100) + '%'; }
+      const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+      return out;
+    })();
+    return dataPromise;
+  }
+  const b64 = u8 => btoa(String.fromCharCode(...u8));
+  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function keyFromPassword(pw, salt) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITER }, base, 256);
+    return new Uint8Array(bits);
+  }
+  async function open(rawKey, remember) {
+    const data = await loadData();
+    const salt = data.slice(0, 16), iv = data.slice(16, 28), ct = data.slice(28);
+    if (!rawKey) throw new Error('nokey');
+    const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct));
+    if (remember) { try { localStorage.setItem('pk', b64(rawKey)); } catch (e) { } }
+    st.textContent = 'Käynnistetään…';
+    const hlen = new DataView(plain.buffer).getUint32(0, true);
+    const head = JSON.parse(new TextDecoder().decode(plain.subarray(4, 4 + hlen)));
+    const body = plain.subarray(4 + hlen);
+    const map = {}; let html = '';
+    for (const f of head) {
+      const bytes = body.subarray(f.o, f.o + f.l);
+      if (f.n === 'index.html') html = new TextDecoder().decode(bytes);
+      else map[f.n] = URL.createObjectURL(new Blob([bytes], { type: f.t }));
+    }
+    html = html.replace(/url\((assets\/[^)]+)\)/g, (m, p) => 'url(' + (map[p] || p) + ')');
+    html = html.replace('<head>', '<head><script>window.__ASSETS=' + JSON.stringify(map) + ';<\/script>');
+    document.open(); document.write(html); document.close();
+  }
+  async function saltOf() { const d = await loadData(); return d.slice(0, 16); }
+  document.getElementById('f').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pw = document.getElementById('pw').value;
+    if (!pw) return;
+    st.textContent = 'Avataan…'; document.getElementById('go').disabled = true;
+    try { const k = await keyFromPassword(pw, await saltOf()); await open(k, document.getElementById('rem').checked); }
+    catch (err) { st.textContent = err && err.name === 'OperationError' ? 'Väärä salasana.' : 'Virhe: ' + (err.message || err); document.getElementById('go').disabled = false; }
+  });
+  // muistettu avain -> avaa suoraan
+  let saved = null; try { saved = localStorage.getItem('pk'); } catch (e) { }
+  if (saved) { st.textContent = 'Avataan…'; open(unb64(saved), false).catch(() => { try { localStorage.removeItem('pk'); } catch (e) { } st.textContent = 'Kirjoita salasana.'; }); }
+  else loadData().catch(err => { st.textContent = err.message; });
+}
+</script>
+</body>
+</html>
