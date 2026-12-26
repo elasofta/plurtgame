@@ -81,7 +81,7 @@
       if (f.n === 'index.html') html = new TextDecoder().decode(bytes);
       else map[f.n] = URL.createObjectURL(new Blob([bytes], { type: f.t }));
     }
-    html = html.replace(/url\((img\/[^)]+)\)/g, (m, p) => 'url(' + (map[p] || p) + ')');
+    html = html.replace(/url\((img\/[^)]+)\)/g, (m, p) => 'url(' + (map[p] || p) + ')').replace(/src="(img\/[^"]+)"/g, (m, p) => 'src="' + (map[p] || p) + '"');
     html = html.replace('<head>', '<head><script>window.__ASSETS=' + JSON.stringify(map) + ';<\/script>');
     document.open(); document.write(html); document.close();
   }
